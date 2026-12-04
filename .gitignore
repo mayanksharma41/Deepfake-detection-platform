@@ -1,0 +1,92 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Build outputs
+dist/
+dist-ssr/
+build/
+*.tsbuildinfo
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+.venv/
+venv/
+
+# Local databases
+*.sqlite
+*.sqlite3
+*.db
+*-shm
+*-wal
+
+# Generated evidence and local uploads
+backend/pdfs/
+backend/uploads/
+backend/dev1/pdfs/
+backend/dev1/uploads/
+
+# IDEs
+.vscode/
+.idea/
+*.iml
+*.ipr
+*.iws
+*.swp
+*.swo
+*~
+*.code-workspace
+
+# OS files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+Thumbs.db
+desktop.ini
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Testing and cache
+coverage/
+.nyc_output/
+*.lcov
+.cache/
+.parcel-cache/
+.eslintcache
+.stylelintcache
+.vite/
+
+# Temporary files
+*.tmp
+*.temp
+*.pid
+*.seed
+*.pid.lock
+
+# Deployment
+.vercel
+.netlify
+
+# Miscellaneous
+*.tgz
+*.tar.gz
+.qodo/

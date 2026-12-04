@@ -1,0 +1,1065 @@
+┌─────────────────────────────────────────────────────────────────┐
+│  DEV 1 — Integration Lead + Agent Orchestration                  │
+│  Owns: LangGraph setup, Supervisor Agent, Triage Agent,          │
+│        FastAPI core, database, auth, case management,            │
+│        final integration, deployment                             │
+├─────────────────────────────────────────────────────────────────┤
+│  DEV 2 — AI Detection + Evidence                                │
+│  Owns: Detection Agent (Gemini Vision), Evidence Agent,         │
+│        PDF generation, Wayback archiving, DMCA,                 │
+│        Legal Agent (IT Act matching), FIR generator             │
+├─────────────────────────────────────────────────────────────────┤
+│  DEV 3 — Frontend Wiring + Notification + Legal Chatbot          │
+│  Owns: Privacy Guardian middleware, Notification Agent,          │
+│        Brevo email, Legal chatbot (Gemini direct),               │
+│        human-in-loop UI panels, frontend API integration         │
+└─────────────────────────────────────────────────────────────────┘
+System Architecture (What We Are Actually Building)
+text
+
+┌────────────────────────────────────────────────────────────────────┐
+│                         REACT FRONTEND                              │
+│  (Pre-built — only API wiring + interrupt UI panels needed)         │
+└───────────────────────────┬────────────────────────────────────────┘
+                            │ HTTP / SSE
+                            ▼
+┌────────────────────────────────────────────────────────────────────┐
+│                      FASTAPI BACKEND                                │
+│                                                                     │
+│  ┌─────────────────────────────────────────────────────────────┐   │
+│  │              LANGGRAPH STATE MACHINE                         │   │
+│  │                                                             │   │
+│  │  [Triage] → [Detection] → [INTERRUPT #1: Review]           │   │
+│  │       → [Evidence] → [INTERRUPT #2: Approve]               │   │
+│  │       → [Legal] → [INTERRUPT #3: Legal Confirm]            │   │
+│  │       → [Notification] → [INTERRUPT #4: Escalate?]         │   │
+│  │                                                             │   │
+│  │  Privacy Guardian runs as validator before every node      │   │
+│  └─────────────────────────────────────────────────────────────┘   │
+│                                                                     │
+│  REST Endpoints:                                                    │
+│  /auth  /cases  /scans  /evidence  /chat  /fir  /legal  /notify   │
+└──────┬─────────────────────┬─────────────────────────────────────┘
+       │                     │
+       ▼                     ▼
+┌─────────────┐    ┌─────────────────────────────────────────────┐
+│  NeonDB     │    │  External Services                          │
+│  PostgreSQL │    │  Gemini 1.5 Pro/Flash API                   │
+│             │    │  Wayback Machine API                        │
+│  13 tables  │    │  Brevo Email API                            │
+│             │    │  cybercrime.gov.in (PDF prefill only)       │
+└─────────────┘    └─────────────────────────────────────────────┘
+       │
+       ▼
+┌─────────────┐
+│  Local Disk │
+│  /uploads   │
+│  /pdfs      │
+│  /heatmaps  │
+└─────────────┘
+LangGraph Architecture (Simplified — Buildable in 24h)
+text
+
+This is NOT 7 full agents with complex memory.
+This IS a typed state machine with 5 nodes + 4 interrupt points.
+Each "agent" is a Python function with Gemini API call + DB write.
+
+CaseState (TypedDict):
+├── case_id: str
+├── user_id: str
+├── file_path: str
+├── file_hash: str
+├── content_type: str
+├── platform: str
+├── consent_given: bool          ← Interrupt #1
+├── detection_result: dict       ← Set by Detection node
+├── detection_approved: bool     ← Interrupt #2
+├── evidence_pdf_url: str        ← Set by Evidence node
+├── legal_sections: list[str]    ← Set by Legal node
+├── legal_approved: bool         ← Interrupt #3
+├── notification_sent: bool      ← Set by Notification node
+├── escalation_choice: str       ← Interrupt #4 (optional)
+└── current_node: str            ← Track position for resume
+
+Graph Edges:
+START → triage_node
+triage_node → consent_interrupt ✋
+consent_interrupt → detection_node
+detection_node → review_interrupt ✋
+review_interrupt → evidence_node
+evidence_node → legal_node
+legal_node → approval_interrupt ✋
+approval_interrupt → notification_node
+notification_node → END
+(escalation_interrupt injected at T+24h if content still live)
+Complete Database Schema (13 Tables — Final)
+SQL
+
+-- All tables Dev 1 creates at Hour 1
+
+-- Core tables
+users
+otp_sessions
+cases
+scan_results
+evidence_packages
+takedowns
+
+-- Agent state table (replaces complex LangGraph checkpointer)
+case_workflow_state
+├── id UUID PRIMARY KEY
+├── case_id UUID REFERENCES cases(id)
+├── current_node VARCHAR(50)
+├── state_data JSONB          ← Full CaseState serialized here
+├── awaiting_interrupt VARCHAR(50)  ← NULL if running, 'consent'/'review'/'approval'/'escalate'
+├── created_at TIMESTAMPTZ
+└── updated_at TIMESTAMPTZ
+
+-- Legal chatbot (no RAG, just conversation history)
+chat_sessions
+chat_messages
+
+-- FIR complaints
+fir_complaints
+cyber_cells
+
+-- Notifications log
+notification_log
+Why case_workflow_state instead of LangGraph PostgreSQL checkpointer:
+LangGraph's built-in PostgreSQL checkpointer requires langgraph-checkpoint-postgres package with specific schema. Setting it up correctly under time pressure adds 2+ hours of debugging. Our custom state table does the same job: persist state, resume from any interrupt point, survives server restart.
+
+Hour-by-Hour Sprint Plan
+🕐 HOUR 0–2 | Foundation Sprint (ALL 3 DEVS TOGETHER)
+Do this together. Do not split yet. Foundation errors here kill the entire sprint.
+
+Dev 1 leads. Dev 2 and Dev 3 follow along and verify.
+
+text
+
+0:00 — Project structure created
+       backend/
+       ├── main.py
+       ├── requirements.txt
+       ├── .env
+       ├── alembic.ini
+       └── app/
+           ├── config.py
+           ├── database.py
+           ├── models/
+           ├── schemas/
+           ├── routers/
+           ├── services/
+           ├── agents/          ← LangGraph nodes live here
+           ├── middleware/
+           └── utils/
+
+0:10 — requirements.txt finalized and installed:
+       fastapi, uvicorn, sqlalchemy[asyncio], asyncpg,
+       alembic, python-jose[cryptography], passlib[bcrypt],
+       python-multipart, google-generativeai, langgraph,
+       weasyprint, jinja2, httpx, qrcode[pil], Pillow,
+       opencv-python-headless, numpy, sib-api-v3-sdk,
+       langdetect, sentry-sdk[fastapi], pydantic-settings
+
+0:20 — app/config.py — Pydantic Settings, load all env vars
+0:30 — app/database.py — Async SQLAlchemy engine, NeonDB URL
+0:40 — All SQLAlchemy models created (13 tables)
+0:55 — Alembic init, first migration written
+1:10 — alembic upgrade head — all 13 tables created on NeonDB
+1:20 — Verify: connect to NeonDB, confirm tables exist
+1:30 — main.py: FastAPI app, CORS, router includes, startup event
+1:45 — Test: uvicorn starts, /docs loads, /health returns 200
+2:00 — ✅ CHECKPOINT: Running server + all DB tables + /docs working
+       All 3 devs confirm they can run the server locally
+       Git commit: "foundation: DB + FastAPI skeleton"
+       SPLIT INTO PARALLEL TRACKS
+🕑 HOUR 2–6 | Parallel Track A: Auth + Cases (Dev 1)
+text
+
+DEV 1 — Auth + Cases + LangGraph Setup
+
+2:00 — Pydantic schemas: auth.py (OTPRequest, OTPVerify, TokenResponse, UserProfile)
+2:15 — otp_sessions model + CRUD
+2:30 — POST /api/v1/auth/send-otp
+       → Generate 6-digit OTP (or return 123456 in demo mode)
+       → Store in otp_sessions with 5-min TTL
+       → Print to console in demo mode
+       → Return: { message: "OTP sent", phone: "..." }
+
+2:45 — POST /api/v1/auth/verify-otp
+       → Validate OTP from DB (check expiry, not used)
+       → Create or get user record
+       → Issue JWT (python-jose)
+       → Return: { access_token, user: {...} }
+
+3:00 — POST /api/v1/auth/guest-token
+       → Generate UUID token
+       → Store with 24h TTL, max_scans=1
+       → Return: { guest_token, expires_at }
+
+3:15 — JWT dependency (get_current_user FastAPI dependency)
+       Guest token dependency (get_guest_or_user)
+
+3:30 — GET /api/v1/auth/me + PATCH /api/v1/auth/me
+
+3:45 — Test auth flow end-to-end with Bruno/Postman:
+       send-otp → verify-otp → get JWT → /me with JWT
+
+4:00 — Pydantic schemas: case.py (CaseCreate, CaseResponse, CaseUpdate)
+4:15 — POST /api/v1/cases (create case from triage data)
+       → Creates case + initializes case_workflow_state
+       → Returns case with workflow state id
+
+4:30 — GET /api/v1/cases (list user's cases)
+4:45 — GET /api/v1/cases/{case_id} (with all relations)
+5:00 — PATCH /api/v1/cases/{case_id} (update status)
+
+5:15 — LangGraph StateGraph definition:
+       → Define CaseState TypedDict
+       → Define node stubs (triage, detection, evidence, legal, notify)
+       → Define edges with interrupt points
+       → Wire to case_workflow_state table for persistence
+
+5:45 — POST /api/v1/workflow/{case_id}/start (kicks off graph)
+       GET  /api/v1/workflow/{case_id}/state (current state + interrupt)
+       POST /api/v1/workflow/{case_id}/resume (user responds to interrupt)
+
+6:00 — ✅ CHECKPOINT: Full auth + cases + workflow skeleton
+       Test: create case → workflow starts → paused at consent interrupt
+       Git commit: "feat: auth + cases + langgraph skeleton"
+🕑 HOUR 2–6 | Parallel Track B: Detection Agent (Dev 2)
+text
+
+DEV 2 — Detection Pipeline + Gemini Integration
+
+2:00 — app/agents/detection_agent.py setup
+       Gemini client initialization (google-generativeai)
+       Test Gemini API call: send test image, confirm response
+
+2:30 — File upload handler (multipart):
+       POST /api/v1/scans/upload
+       → Accept file (video/image up to 200MB)
+       → Validate MIME type
+       → Compute SHA-256 hash
+       → Save to local /uploads/{case_id}/{filename}
+       → Return: { scan_id, status: "pending" }
+
+3:00 — Detection Agent function (async):
+       Input: file_path, content_type, case_id
+       Step 1: Read file, convert to base64 if image
+       Step 2: For video — extract 5 key frames with OpenCV
+       Step 3: Build Gemini structured prompt:
+               "Analyze this media for deepfake indicators.
+                Return ONLY valid JSON:
+                {
+                  confidence: 0-100,
+                  verdict: 'deepfake'|'authentic'|'uncertain',
+                  face_inconsistency_score: 0-100,
+                  gan_fingerprint_score: 0-100,
+                  temporal_score: 0-100,
+                  metadata_score: 0-100,
+                  manipulation_regions: [list of descriptions],
+                  reasoning: string,
+                  detected_tool: string or null
+                }"
+
+3:45 — Gemini response parser:
+       → Extract JSON from response (handle markdown code blocks)
+       → Validate all fields present
+       → Compute weighted ensemble score:
+          final = 0.35×face + 0.35×gan + 0.20×temporal + 0.10×metadata
+       → Store in scan_results table
+
+4:15 — Heatmap generation (OpenCV):
+       → For image: overlay red regions on face areas
+       → For video: heatmap on most suspicious frame
+       → Save as /heatmaps/{scan_id}.png
+       → Store URL in scan_results
+
+4:45 — GET /api/v1/scans/{scan_id} (poll result)
+       → Returns status: pending | running | done | failed
+       → When done: full result with all scores
+
+5:15 — Background task setup (FastAPI BackgroundTasks):
+       → Upload triggers background detection
+       → Polling endpoint checks scan_results table
+       → Update case_workflow_state when done
+
+5:45 — Test: upload real image → background runs → poll → get result
+       Test with known deepfake image (download from FaceForensics++)
+       Test with real photo — confirm different verdict
+
+6:00 — ✅ CHECKPOINT: Working detection pipeline
+       Gemini returns structured JSON + heatmap generated
+       Git commit: "feat: detection agent + gemini pipeline"
+🕑 HOUR 2–6 | Parallel Track C: Privacy Guardian + Frontend Prep (Dev 3)
+text
+
+DEV 3 — Privacy Guardian Middleware + Frontend API Setup
+
+2:00 — app/middleware/privacy_guardian.py:
+       FastAPI middleware that runs on EVERY request:
+       → Check if route requires consent validation
+       → For data-writing routes: verify consent_given in case state
+       → Log all data access to audit table
+       → Redact PII from logs (phone → last 4 digits only)
+       → If consent not given: return 403 with clear message
+
+2:45 — Consent validation dependency:
+       get_consent_verified(case_id, db) → bool
+       Used as FastAPI Depends() on protected routes
+
+3:00 — Audit log table + logging:
+       Every agent action logged:
+       { timestamp, user_id, action, resource, outcome }
+       No raw file content ever logged
+
+3:30 — Frontend API client setup:
+       Create frontend/src/api/client.ts:
+       → Base URL from env: VITE_API_BASE_URL
+       → Axios/fetch wrapper with JWT auto-attach
+       → Error handler (401 → logout, 403 → show consent gate)
+       → Response type definitions matching backend schemas
+
+4:00 — Replace AuthContext mock with real API calls:
+       → sendOtp() → POST /auth/send-otp
+       → verifyOtp() → POST /auth/verify-otp
+       → getMe() → GET /auth/me
+       → updateProfile() → PATCH /auth/me
+       → guestToken() → POST /auth/guest-token
+       Store JWT in localStorage as before
+
+4:45 — Replace CaseContext mock with real API calls:
+       → createCase() → POST /cases
+       → getCases() → GET /cases
+       → getCase(id) → GET /cases/{id}
+       → updateCase() → PATCH /cases/{id}
+
+5:15 — Human-in-Loop UI panels (React components):
+       ConsentGate.tsx — Step 1 interrupt panel
+       DetectionReview.tsx — Step 2 interrupt panel
+       LegalApproval.tsx — Step 3 interrupt panel
+       EscalationChoice.tsx — Step 4 interrupt panel
+       Each panel: shows data, Yes/No buttons, calls /workflow/{id}/resume
+
+5:45 — Workflow state polling:
+       useWorkflowState(case_id) hook:
+       → Polls GET /workflow/{case_id}/state every 3s
+       → When awaiting_interrupt !== null → show correct panel
+       → When running → show progress indicator
+       → When done → navigate to next step
+
+6:00 — ✅ CHECKPOINT: Auth wired to frontend + interrupt UI panels built
+       Test: login flow works end-to-end on real browser
+       Git commit: "feat: privacy guardian + frontend auth wiring"
+🕓 HOUR 6–10 | Integration Point 1 + Evidence Pipeline
+Dev 1 integrates Tracks A + B + C. Dev 2 starts Evidence. Dev 3 wires detection UI.
+
+text
+
+DEV 1 — Integration of Hours 2-6
+6:00 — Pull all branches, resolve conflicts
+6:30 — Wire detection node into LangGraph:
+       triage_node → [consent interrupt] → detection_node
+       detection_node saves result → triggers review interrupt
+       Resume → continues to evidence node
+7:00 — Test full flow: create case → consent → detect → review interrupt
+7:30 — Fix any cross-module issues
+8:00 — ✅ CHECKPOINT: Case + Detection + Interrupt working together
+       Git commit: "integration: detection flow complete"
+
+8:00 — Start: Triage Agent node:
+       → Classifies content type from file MIME
+       → Extracts platform from user input
+       → Checks if user has prior cases (same phone)
+       → Sets initial state, determines urgency
+       → For "is_intimate=true" cases: flag as high priority,
+         activate extra privacy protections
+
+9:00 — Legal compliance validator:
+       → Maps content_type + is_intimate + platform
+         to applicable IT Act sections
+       → Stored in case state for Legal Agent to use
+       → Returns: ['IT Act §66E', 'DPDP Act §4'] etc.
+
+10:00 — ✅ CHECKPOINT: Triage agent complete
+text
+
+DEV 2 — Evidence Agent (Hours 6-10)
+6:00 — app/agents/evidence_agent.py
+
+6:15 — Wayback Machine integration:
+       POST to https://web.archive.org/save/{url}
+       → httpx async call with 30s timeout
+       → Extract archived URL from Location header
+       → Fallback: construct URL manually if header missing
+       → Store archived_url in cases table
+
+6:45 — Evidence PDF template (Jinja2 HTML):
+       templates/evidence_report.html:
+       ┌─────────────────────────────────────┐
+       │  DEEPGUARD AI — EVIDENCE REPORT     │
+       │  Case ID: {case_id}                 │
+       │  Generated: {timestamp}             │
+       ├─────────────────────────────────────┤
+       │  DETECTION RESULT                   │
+       │  Verdict: DEEPFAKE (87% confidence) │
+       │  Layer 1 — Face Inconsistency: 91%  │
+       │  Layer 2 — GAN Fingerprint: 82%     │
+       │  Layer 3 — Temporal Analysis: 88%   │
+       │  Layer 4 — Metadata Forensics: 76%  │
+       ├─────────────────────────────────────┤
+       │  [HEATMAP IMAGE]                    │
+       ├─────────────────────────────────────┤
+       │  FILE INTEGRITY                     │
+       │  SHA-256: {file_hash}               │
+       │  Archived: {archived_url}           │
+       │  Archived At: {timestamp}           │
+       ├─────────────────────────────────────┤
+       │  APPLICABLE LAW                     │
+       │  IT Act 2000 §66E — Privacy         │
+       │  DPDP Act 2023 §4 — Processing      │
+       ├─────────────────────────────────────┤
+       │  VICTIM STATEMENT TEMPLATE          │
+       │  [auto-filled from case data]       │
+       └─────────────────────────────────────┘
+
+7:45 — WeasyPrint PDF generation:
+       → Render Jinja2 template with case data
+       → Convert HTML → PDF (WeasyPrint)
+       → Save to /pdfs/{case_id}/evidence.pdf
+       → Compute SHA-256 of PDF itself
+       → Store pdf_url in evidence_packages table
+
+8:30 — POST /api/v1/evidence/archive (URL archiving)
+       POST /api/v1/evidence/pdf (generate PDF)
+       GET  /api/v1/evidence/{case_id}/pdf (download)
+
+9:00 — DMCA notice generation:
+       Jinja2 template for DMCA takedown notice:
+       → Auto-fill: platform, content URL, victim info,
+         file hash, archived URL, legal basis
+       → Save as text in evidence_packages.dmca_text
+
+9:30 — Wire Evidence Agent into LangGraph:
+       [review interrupt done] → evidence_node
+       evidence_node → archives URL → generates PDF → legal_node
+
+10:00 — ✅ CHECKPOINT: Full evidence pipeline
+        Test: upload file → detect → archive URL → PDF downloads
+        Git commit: "feat: evidence agent + PDF generation"
+text
+
+DEV 3 — Detection UI Wiring (Hours 6-10)
+6:00 — Wire Detect.tsx to real API:
+       → File upload → POST /scans/upload
+       → Show upload progress bar
+       → Start polling GET /scans/{scan_id} every 3s
+       → Show "Analyzing..." spinner with estimated time
+       → On result: display verdict, confidence, layer scores
+       → Display heatmap image from heatmap_url
+       → Show "Review Results" button → trigger interrupt resume
+
+7:00 — Wire GuestScan.tsx:
+       → GET /auth/guest-token on load
+       → Same upload flow as Detect.tsx
+       → After result: prompt to create account for evidence PDF
+
+7:30 — Evidence.tsx UI wiring:
+       → Show "Archive URL" button → POST /evidence/archive
+       → Show archived URL confirmation
+       → Show "Generate Evidence PDF" → POST /evidence/pdf
+       → Download button links to /evidence/{case_id}/pdf
+       → Show DMCA section with generated text
+
+8:30 — Workflow state display:
+       → Progress stepper (Step 1-6 of workflow)
+       → Current step highlighted based on workflow state
+       → Interrupt panels appear as modal overlays
+
+9:30 — Test complete UI flow:
+       Login → Create case → Upload → See results → Evidence PDF
+
+10:00 — ✅ CHECKPOINT: Detection + Evidence fully visible in UI
+         Git commit: "feat: detection + evidence UI wired"
+🕙 HOUR 10–14 | Legal Agent + FIR + Chatbot
+text
+
+DEV 1 — Legal Agent (Hours 10-14)
+10:00 — app/agents/legal_agent.py
+
+10:15 — IT Act section matcher:
+         Input: content_type, is_intimate, verdict, platform
+         Logic (hardcoded, not AI):
+         ┌────────────────────────────────────────────────────┐
+         │ is_intimate=True + deepfake → §66E, §67A, DPDP §9 │
+         │ is_intimate=False + deepfake → §66C, §66D, §43    │
+         │ audio deepfake → §66C (impersonation)             │
+         │ any + minor involved → POCSO + NCPCR route        │
+         │ platform non-compliant → IT Rules 2021 §4         │
+         └────────────────────────────────────────────────────┘
+         Returns: { sections: [], descriptions: [], severity: 'high'|'medium' }
+
+11:00 — Legal narrative generator (Gemini Flash):
+         Prompt: "You are a legal assistant for Indian cybercrime victims.
+         Given: case details, detection result, applicable sections.
+         Generate: concise legal complaint narrative (300 words max).
+         Format: formal, third-person, include all section numbers.
+         Language: {user.language}"
+         → Store narrative in case state
+
+11:30 — POST /api/v1/legal/sections (get applicable sections)
+         POST /api/v1/legal/narrative (generate legal narrative)
+         GET  /api/v1/legal/laws (static law reference data)
+         GET  /api/v1/legal/ngos (static NGO directory)
+
+12:00 — Wire Legal Agent into LangGraph:
+         evidence_node done → legal_node
+         legal_node → sets legal_sections + narrative
+         → triggers legal approval interrupt (#3)
+         → after approval → notification_node
+
+12:30 — Legal approval interrupt response handling:
+         User reviews: "IT Act §66E applies to your case.
+         We will include this in your complaint. Approve?"
+         → Yes: proceed to notification
+         → No: user can edit sections, re-approve
+         → Modified sections saved back to state
+
+13:00 — GET /api/v1/legal/cyber-cells?state= (static JSON)
+         Pre-seeded cyber_cells table with all 28 states
+         → Returns nearest cyber police station address + phone
+
+13:30 — Wire legal sections into evidence PDF:
+         Evidence Agent re-generates PDF after legal approval
+         with final applicable sections included
+
+14:00 — ✅ CHECKPOINT: Legal agent fully wired in flow
+         Test: case reaches legal agent → sections matched →
+         approval interrupt → user approves → flow continues
+         Git commit: "feat: legal agent + section matching"
+text
+
+DEV 2 — FIR Complaint Generator (Hours 10-14)
+10:00 — app/services/fir_service.py
+
+10:15 — FIR complaint data builder:
+         Input: case_id (pulls all related data)
+         Output structured FIR data:
+         {
+           complainant_name, phone, state,
+           incident_description,
+           applicable_sections: ['66E', '67'],
+           evidence_references: [sha256, archived_url, pdf_url],
+           cyber_cell: { address, phone },
+           platform_details: { name, content_url },
+           submission_instructions: [step-by-step]
+         }
+
+11:00 — FIR PDF template (Jinja2):
+         Bilingual (English primary):
+         ┌────────────────────────────────────────┐
+         │  CYBERCRIME COMPLAINT                  │
+         │  (As per IT Act 2000 and DPDP 2023)    │
+         ├────────────────────────────────────────┤
+         │  Complainant Details: [auto-filled]    │
+         │  Incident Description: [generated]     │
+         │  Applicable Sections: [matched]        │
+         │  Evidence Reference: SHA-256 [hash]    │
+         │  Evidence PDF: [url]                   │
+         │  Archived Proof: [wayback url]         │
+         ├────────────────────────────────────────┤
+         │  NEAREST CYBER CELL                    │
+         │  [state-based lookup]                  │
+         ├────────────────────────────────────────┤
+         │  HOW TO SUBMIT THIS COMPLAINT          │
+         │  Step 1: Visit cybercrime.gov.in       │
+         │  Step 2: Click "File a Complaint"      │
+         │  Step 3: Select "Women/Child"          │
+         │  [annotated steps with screenshots]    │
+         └────────────────────────────────────────┘
+
+12:00 — POST /api/v1/fir/generate (build + save complaint)
+         GET  /api/v1/fir/{case_id} (retrieve complaint)
+         GET  /api/v1/fir/{case_id}/pdf (download complaint PDF)
+         GET  /api/v1/fir/cyber-cells?state= (nearest cell)
+         PATCH /api/v1/fir/{case_id} (add reference number after submission)
+
+13:00 — Seed cyber_cells table:
+         All 28 state cyber cells + union territories
+         Data: state, city, address, phone, email, hours
+
+13:30 — Test FIR generation:
+         Create case → run detection → FIR generates with all data
+         PDF downloads with complaint filled
+
+14:00 — ✅ CHECKPOINT: FIR generator working
+         Git commit: "feat: fir complaint generator"
+text
+
+DEV 3 — Legal Chatbot + Notification Agent (Hours 10-14)
+10:00 — Legal Chatbot (Gemini direct, NO RAG):
+
+         System prompt (loaded once at startup):
+         """
+         You are DeepGuard's legal assistant for Indian cybercrime victims.
+         You ONLY answer questions about:
+         - IT Act 2000 (sections 43, 66C, 66D, 66E, 67, 67A, 67B)
+         - DPDP Act 2023 (sections 4, 9)
+         - IPC 354C, 509
+         - BNS 2023 (relevant sections)
+         - How to file FIR on cybercrime.gov.in
+         - How to request content takedowns
+         - How to find cyber lawyers in India
+
+         Rules:
+         - Always empathetic, never alarming
+         - If question is outside scope: redirect to relevant authority
+         - Cite specific section numbers always
+         - If user language is Hindi: respond in Hindi
+         - Never give advice that requires a lawyer's judgment
+         - Always add: "This is legal information, not legal advice.
+           Consult a qualified cyber lawyer for your specific situation."
+
+         Current case context: {case_summary}
+         """
+
+10:45 — POST /api/v1/chat/session (create session, link to case)
+         POST /api/v1/chat/{session_id}/message:
+         → Append user message to history
+         → Build prompt: system + history + new message
+         → Gemini Flash API call (streaming)
+         → Language detection (langdetect)
+         → If Hindi detected: add "respond in Hindi" to prompt
+         → Save assistant response to chat_messages
+         → Return response + detected language
+
+11:30 — SSE streaming endpoint for chat:
+         GET /api/v1/chat/{session_id}/stream
+         → Server-Sent Events for real-time token streaming
+         → Frontend shows typing animation as tokens arrive
+
+12:00 — app/agents/notification_agent.py:
+         Brevo email integration:
+         → Email templates (Jinja2 HTML):
+           Template 1: Case created confirmation
+           Template 2: Detection complete (with verdict + heatmap attached)
+           Template 3: Evidence PDF ready (PDF attached)
+           Template 4: FIR complaint ready (PDF attached)
+           Template 5: 24hr follow-up (content still live)
+
+12:45 — POST /api/v1/notify/email (send specific notification)
+         Notification Agent runs after approval interrupt:
+         → Sends evidence PDF to user email
+         → Sends FIR complaint PDF to user email
+         → Schedules T+24h follow-up flag in DB
+
+13:15 — Wire Notification Agent into LangGraph:
+         [legal approval done] → notification_node
+         notification_node → sends emails → updates case status
+         → sets notification_sent = true in state
+         → case status changes to 'in_progress'
+
+13:45 — Wire chat UI in Legal.tsx:
+         → Chat window component
+         → Message input + send button
+         → SSE streaming for real-time responses
+         → Show "Relevant law: IT Act §66E" chips on responses
+         → "File FIR Now" button injected into specific responses
+
+14:00 — ✅ CHECKPOINT: Chatbot + notifications working
+         Test: chat session → Hindi message → Hindi response
+         Test: Brevo email delivered with PDF attached
+         Git commit: "feat: legal chatbot + notification agent"
+🕑 HOUR 14–18 | Integration Point 2 + Polish
+text
+
+DEV 1 — Full Graph Integration + Error Handling (Hours 14-18)
+14:00 — Pull all branches, integrate everything
+
+14:30 — End-to-end LangGraph flow test:
+         Scenario: Priya's Demo Flow
+         1. Guest scan → upload deepfake video
+         2. Consent gate ✋ → Priya approves
+         3. Detection runs → 87% deepfake verdict
+         4. Review interrupt ✋ → Priya confirms
+         5. Evidence agent → archives URL → generates PDF
+         6. Legal agent → matches §66E, §67A
+         7. Legal approval interrupt ✋ → Priya approves
+         8. Notification agent → sends email with PDF
+         9. FIR complaint generated → PDF downloads
+         10. Legal chatbot → "How do I file FIR?" → gets Hindi answer
+         Target: complete flow in under 3 minutes demo time
+
+15:30 — Global exception handler:
+         → All 500 errors caught + logged
+         → User-friendly error messages (not stack traces)
+         → Sentry integration (one line setup)
+
+16:00 — Rate limiting:
+         → OTP: max 3 per phone per 15 minutes
+         → File upload: max 5 per user per hour
+         → Chat: max 20 messages per session
+
+16:30 — Input validation hardening:
+         → File type: strict MIME check (not just extension)
+         → File size: 200MB hard limit
+         → Phone: +91 format validation
+         → All string inputs: length limits + sanitization
+
+17:00 — Concurrent request safety:
+         → Case workflow: only one active workflow per case
+         → Detection: prevent duplicate scans of same file hash
+         → Check hash before running analysis (de-duplication)
+
+17:30 — Performance check:
+         → Detection endpoint: target <60s total
+         → PDF generation: target <10s
+         → Chat response: target <5s first token
+
+18:00 — ✅ CHECKPOINT: Full end-to-end flow working
+         All 4 interrupt points tested
+         Git commit: "integration: full workflow E2E working"
+text
+
+DEV 2 — Dashboard + Case Page Wiring (Hours 14-18)
+14:00 — Wire Dashboard.tsx to real APIs:
+         → GET /cases → display case list
+         → Case status badges (open/in_progress/resolved)
+         → Statistics: total cases, verdicts distribution
+         → GET /admin/stats for platform-wide stats
+
+15:00 — Wire CasePage.tsx:
+         → Full case details from GET /cases/{id}
+         → Scan result with all scores
+         → Evidence section: archived URL, PDF download
+         → Takedown status tracker
+         → FIR complaint status
+
+15:45 — GET /api/v1/admin/stats endpoint:
+         Returns: { total_cases, deepfakes_detected,
+                   evidence_pdfs_generated, firs_generated,
+                   platform_breakdown, verdict_distribution }
+         Dashboard shows these as charts (Recharts, already in frontend)
+
+16:30 — Wire Takedown.tsx:
+         → POST /api/v1/takedowns (log takedown submission)
+         → PATCH /api/v1/takedowns/{id} (update status)
+         → GET /api/v1/takedowns/guides/{platform} (static JSON guides)
+         Platform guides as static JSON for: youtube, instagram,
+         facebook, twitter, telegram, pornhub, whatsapp
+
+17:15 — Static data seeding:
+         → seed_ngos.py: 10 real Indian NGOs with contact info
+         → seed_lawyers.py: 5 cyber lawyer profiles
+         → seed_platforms.py: takedown guide JSON for 7 platforms
+         → seed_cyber_cells.py: all 28 states
+
+18:00 — ✅ CHECKPOINT: Dashboard fully wired
+         Git commit: "feat: dashboard + case page wired"
+text
+
+DEV 3 — Frontend Polish + Interrupt Flow UI (Hours 14-18)
+14:00 — Interrupt panel UX polish:
+
+         Consent Gate (Panel 1):
+         ┌──────────────────────────────────────────┐
+         │  🔒 Before We Analyze Your Content       │
+         │                                          │
+         │  DeepGuard will:                        │
+         │  ✓ Analyze your file using Gemini AI    │
+         │  ✓ Store results for 30 days max        │
+         │  ✓ Never share your data without consent│
+         │                                          │
+         │  Legal basis: DPDP Act 2023             │
+         │                                          │
+         │  [Decline]          [I Consent — Begin] │
+         └──────────────────────────────────────────┘
+
+         Detection Review (Panel 2):
+         ┌──────────────────────────────────────────┐
+         │  🧠 Analysis Complete                    │
+         │  Verdict: DEEPFAKE (87% confidence)     │
+         │  [Heatmap image displayed]               │
+         │                                          │
+         │  Does this match what you experienced?  │
+         │  [Not quite — add context]  [Yes, proceed]│
+         └──────────────────────────────────────────┘
+
+         Legal Approval (Panel 3):
+         ┌──────────────────────────────────────────┐
+         │  ⚖️  Applicable Law Found                │
+         │  IT Act §66E — Violation of privacy     │
+         │  DPDP Act 2023 §9 — Sensitive data      │
+         │                                          │
+         │  We will include these sections in your │
+         │  official complaint. Review and approve: │
+         │  [Edit Sections]      [Approve & Continue]│
+         └──────────────────────────────────────────┘
+
+         Escalation (Panel 4 — shown if content still live at 24h):
+         ┌──────────────────────────────────────────┐
+         │  📡 Content Still Live After 24 Hours    │
+         │                                          │
+         │  Choose next step:                      │
+         │  [A] Send formal DMCA notice            │
+         │  [B] Connect with cyber lawyer          │
+         │  [C] File police complaint (I4C)        │
+         └──────────────────────────────────────────┘
+
+15:30 — Loading states and error states for every API call:
+         → Skeleton loaders on all data-dependent components
+         → Error toast notifications (react-hot-toast or sonner)
+         → Retry buttons on failed API calls
+         → Offline detection banner
+
+16:30 — Mobile responsiveness check:
+         → All interrupt panels mobile-friendly
+         → PDF download works on mobile
+         → Chat interface usable on mobile
+
+17:15 — Demo flow setup:
+         → Seed 1 complete demo case in DB (pre-run all steps)
+         → Quick demo: show completed case with all artifacts
+         → Evidence PDF downloadable from demo case
+         → Chat pre-loaded with 3 relevant Q&A exchanges
+
+18:00 — ✅ CHECKPOINT: UI polished + demo case ready
+         Git commit: "feat: interrupt UI polish + demo case seeded"
+🕕 HOUR 18–21 | Security Hardening + Deployment Prep
+text
+
+ALL DEVELOPERS — Assigned sections
+
+DEV 1 — Security + API Docs (Hours 18-21)
+18:00 — Security review:
+         □ JWT secret: 32-byte random (not 'secret123')
+         □ OTP: constant-time comparison (prevent timing attacks)
+         □ File uploads: MIME validation server-side (not just header)
+         □ SQL injection: SQLAlchemy ORM (no raw queries)
+         □ Path traversal: validate all file paths
+         □ Guest token: enforce scan quota (max 1)
+         □ Admin routes: admin role check enforced
+         □ CORS: lock to specific frontend origin in production
+
+19:00 — FastAPI OpenAPI docs cleanup:
+         → All endpoints documented with descriptions
+         → Request/response examples added
+         → Auth requirements marked
+         → Error responses documented
+         → /docs and /redoc working cleanly
+
+19:30 — Dockerfile:
+         FROM python:3.11-slim
+         Copy requirements, install, copy app
+         Expose 8000, CMD uvicorn
+         Test: docker build + docker run locally
+
+20:00 — environment variable audit:
+         → All sensitive values in .env (not hardcoded)
+         → .env in .gitignore (verify)
+         → .env.example has all keys with placeholder values
+         → Production .env prepared (separate from dev)
+
+20:30 — Health check endpoints:
+         GET /health → { status: "ok", db: "connected", version: "1.0.0" }
+         GET /health/db → database connection test
+         Used by deployment platform for health monitoring
+
+21:00 — ✅ CHECKPOINT: Security hardened + Dockerfile tested
+         Git commit: "chore: security hardening + dockerfile"
+text
+
+DEV 2 — End-to-End Test Suite (Hours 18-21)
+18:00 — Manual test script (Postman collection export):
+         Test 1: Full authenticated user flow
+         Test 2: Guest scan flow
+         Test 3: Detection with known deepfake image
+         Test 4: Evidence PDF generation + download
+         Test 5: FIR complaint generation
+         Test 6: Legal chatbot (English + Hindi)
+         Test 7: Workflow interrupt + resume at each checkpoint
+         Test 8: Brevo email received with PDF attached
+         Test 9: Error handling (wrong file type, too large, etc.)
+         Test 10: Rate limiting (3 OTPs in 15 min = 4th rejected)
+
+19:30 — Bug fix session:
+         Fix any critical failures from test suite
+         Priority: anything that breaks the demo flow
+
+20:30 — Performance tuning:
+         → Confirm Gemini detection <60s for typical image
+         → Confirm PDF generation <10s
+         → Confirm chat response <5s
+
+21:00 — ✅ CHECKPOINT: Test suite complete, critical bugs fixed
+         Git commit: "test: manual test suite + bug fixes"
+text
+
+DEV 3 — Final Frontend + Demo Prep (Hours 18-21)
+18:00 — Frontend environment config:
+         → .env.production with real backend URL
+         → All API base URLs pointing to production backend
+         → Feature flags: BLOCKCHAIN_ENABLED=false (honest)
+
+18:30 — Loading performance:
+         → Verify bundle size reasonable
+         → Check for any console errors on fresh load
+         → Verify all images/assets load correctly
+
+19:00 — Demo script written:
+         "Priya's Story" — scripted 5-minute demo:
+         00:00 — Landing page: show platform intro
+         00:30 — Guest scan: upload deepfake video
+         01:00 — Consent gate: click "I Consent"
+         01:30 — Analysis running: show progress
+         02:00 — Results: 87% deepfake, heatmap visible
+         02:30 — Review interrupt: confirm results
+         02:45 — Evidence: archive URL + generate PDF
+         03:00 — PDF downloads: show professional report
+         03:15 — Legal: §66E matched, approve
+         03:30 — Email sent: show Brevo email received
+         03:45 — FIR: download complaint PDF
+         04:00 — Chatbot: "How do I file FIR?" → Hindi answer
+         04:30 — Dashboard: show case tracker
+
+19:45 — Backup demo plan:
+         If live demo fails: pre-recorded Loom video (5 min)
+         Pre-seeded demo case shows full completed flow
+
+20:30 — Slide content:
+         → Screenshot of each major feature (real screenshots)
+         → Architecture diagram (simplified)
+         → Tech stack
+         → Impact numbers: "87% accuracy on FaceForensics++ benchmark"
+         → Legal compliance: DPDP Act 2023, IT Act, IT Rules 2021
+
+21:00 — ✅ CHECKPOINT: Demo ready + slides updated
+         Git commit: "chore: demo prep + screenshots"
+🕙 HOUR 21–23 | Deployment
+text
+
+DEV 1 — Backend Deployment (Hours 21-23)
+
+21:00 — Railway.app deployment:
+         □ Connect GitHub repo to Railway
+         □ Select backend/ as root directory
+         □ Set all environment variables in Railway dashboard:
+             DATABASE_URL (NeonDB)
+             GEMINI_API_KEY
+             BREVO_API_KEY
+             SECRET_KEY
+             DEMO_OTP=123456
+             APP_ENV=production
+             ALLOWED_ORIGINS=https://[vercel-url]
+         □ Railway detects Dockerfile automatically
+         □ Click Deploy
+
+21:30 — Wait for deployment + verify:
+         □ /health returns 200
+         □ /docs loads
+         □ /api/v1/auth/send-otp responds
+
+21:45 — Run Alembic migrations on production:
+         railway run alembic upgrade head
+         OR: connect to Railway shell and run manually
+
+22:00 — Seed production data:
+         □ python scripts/seed_db.py (NGOs, lawyers, cyber cells, platform guides)
+         □ Create 1 demo user account
+         □ Run 1 complete demo case through production system
+
+22:30 — Production smoke test (all critical paths):
+         □ Auth flow works on production URL
+         □ File upload + detection works
+         □ PDF generates and downloads
+         □ Email delivered via Brevo
+         □ Chat responds correctly
+
+23:00 — ✅ CHECKPOINT: Backend live on production
+text
+
+DEV 3 — Frontend Deployment (Hours 21-23)
+
+21:00 — Vercel deployment:
+         □ Connect GitHub repo to Vercel
+         □ Select frontend/ as root directory
+         □ Set environment variables:
+             VITE_API_BASE_URL=https://[railway-backend-url]
+         □ Deploy
+
+21:30 — Verify Vercel deployment:
+         □ Frontend loads correctly
+         □ API calls reach backend (check network tab)
+         □ Auth flow works end-to-end on production
+
+22:00 — CORS verification:
+         □ Backend ALLOWED_ORIGINS updated with Vercel URL
+         □ No CORS errors in browser console
+         □ Re-deploy backend if CORS update needed
+
+22:30 — Full production end-to-end test:
+         □ Login on production Vercel URL
+         □ Upload file → detection runs
+         □ Evidence PDF downloads
+         □ Chat works
+         □ Email received
+
+23:00 — ✅ CHECKPOINT: Frontend live, full system working
+text
+
+DEV 2 — Backup + Documentation (Hours 21-23)
+
+21:00 — README.md update:
+         □ Setup instructions (dev + production)
+         □ API documentation link (/docs)
+         □ Architecture overview
+         □ Feature list (honest — what works vs planned)
+         □ Tech stack table
+         □ Team + hackathon context
+
+22:00 — Submission document:
+         □ Project description
+         □ Problem statement
+         □ Solution architecture
+         □ Features built (with screenshots)
+         □ Tech stack
+         □ Live URLs (frontend + backend)
+         □ Demo video link
+
+22:30 — Contingency: if Railway fails
+         → Deploy to Render.com (same Docker setup)
+         → If Render fails → ngrok tunnel to local machine
+
+23:00 — ✅ CHECKPOINT: All documentation complete
+🕚 HOUR 23–24 | Final Verification + Submission
+text
+
+ALL DEVELOPERS TOGETHER — Final 60 minutes
+
+23:00 — Run full demo flow 3 times:
+         Run 1: One dev plays Priya, others observe and note breaks
+         Run 2: Fix any breaks found in Run 1
+         Run 3: Final clean run — record as backup video
+
+23:20 — Final checklist:
+         □ Backend production URL responds
+         □ Frontend production URL loads
+         □ Auth: OTP → JWT flow works
+         □ Detection: file upload → Gemini → result displayed
+         □ Evidence: URL archived + PDF downloads
+         □ Interrupts: all 4 checkpoints work
+         □ Legal chatbot: responds in English and Hindi
+         □ FIR: complaint PDF downloads
+         □ Email: Brevo delivers with attachment
+         □ Dashboard: shows case history
+         □ /docs: Swagger UI loads cleanly
+         □ /health: returns 200
+
+23:45 — Submission:
+         □ Final git push (all branches merged to main)
+         □ Submit URLs: frontend, backend, GitHub repo
+         □ Upload demo video
+         □ Submit presentation slides
+
+24:00 — 🎯 SUBMITTED

@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DeepGuard AI — Evidence Report {{ case_id }}</title>
+  <style>
+    /* ── Reset & Base ────────────────────────────────── */
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'Courier New', Courier, monospace;
+      background: #FFFFFF;
+      color: #111111;
+      font-size: 11pt;
+      line-height: 1.5;
+    }
+
+    /* ── Page wrapper ────────────────────────────────── */
+    .page {
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 48px 40px;
+    }
+
+    /* ── Header ──────────────────────────────────────── */
+    .header {
+      border: 3px solid #111111;
+      padding: 20px 24px;
+      margin-bottom: 0;
+    }
+
+    .header-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      margin-bottom: 12px;
+    }
+
+    .brand {
+      font-size: 20pt;
+      font-weight: 900;
+      letter-spacing: 0.06em;
+      color: #111111;
+    }
+
+    .brand span {
+      color: #E8B000;
+    }
+
+    .doc-type {
+      font-size: 9pt;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      color: #666666;
+      text-transform: uppercase;
+      text-align: right;
+    }
+
+    .header-meta {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px 24px;
+      font-size: 9.5pt;
+      color: #444444;
+    }
+
+    .header-meta .label { color: #888888; font-size: 8pt; text-transform: uppercase; letter-spacing: 0.08em; }
+    .header-meta .value { font-weight: 700; color: #111111; }
+
+    /* ── Section ─────────────────────────────────────── */
+    .section {
+      border-left: 3px solid #111111;
+      border-right: 3px solid #111111;
+      border-bottom: 3px solid #111111;
+      padding: 20px 24px;
+    }
+
+    .section-title {
+      font-size: 8pt;
+      font-weight: 900;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: #888888;
+      margin-bottom: 14px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid #E0E0E0;
+    }
+
+    /* ── Verdict block ───────────────────────────────── */
+    .verdict-banner {
+      background: #111111;
+      color: #E8B000;
+      padding: 14px 20px;
+      margin-bottom: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .verdict-label {
+      font-size: 9pt;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      color: #888888;
+    }
+
+    .verdict-text {
+      font-size: 18pt;
+      font-weight: 900;
+      letter-spacing: 0.08em;
+    }
+
+    .verdict-text.deepfake  { color: #FF3B00; }
+    .verdict-text.authentic { color: #00C896; }
+    .verdict-text.uncertain { color: #E8B000; }
+
+    .confidence-num {
+      font-size: 28pt;
+      font-weight: 900;
+      line-height: 1;
+    }
+
+    .confidence-num.deepfake  { color: #FF3B00; }
+    .confidence-num.authentic { color: #00C896; }
+    .confidence-num.uncertain { color: #E8B000; }
+
+    /* ── Layer grid ──────────────────────────────────── */
+    .layer-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-top: 14px;
+    }
+
+    .layer-item {
+      background: #F7F7F7;
+      border: 1px solid #E0E0E0;
+      padding: 10px 14px;
+    }
+
+    .layer-label  { font-size: 8pt; text-transform: uppercase; letter-spacing: 0.08em; color: #888888; margin-bottom: 4px; }
+    .layer-value  { font-size: 15pt; font-weight: 900; color: #111111; }
+
+    /* ── Bar chart ───────────────────────────────────── */
+    .bar-row { margin-bottom: 8px; }
+    .bar-label { font-size: 8.5pt; color: #666666; margin-bottom: 3px; display: flex; justify-content: space-between; }
+    .bar-track { background: #EEEEEE; height: 10px; border-radius: 2px; overflow: hidden; }
+    .bar-fill  { background: #111111; height: 100%; border-radius: 2px; }
+    .bar-fill.deepfake  { background: #FF3B00; }
+    .bar-fill.authentic { background: #00C896; }
+    .bar-fill.uncertain { background: #E8B000; }
+
+    /* ── Heatmap placeholder ─────────────────────────── */
+    .heatmap-box {
+      background: #F7F7F7;
+      border: 1px dashed #CCCCCC;
+      text-align: center;
+      padding: 36px 0;
+      color: #AAAAAA;
+      font-size: 9pt;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+
+    .heatmap-img {
+      max-width: 100%;
+      display: block;
+      margin: 0 auto;
+    }
+
+    /* ── Key-value rows ──────────────────────────────── */
+    .kv-table { width: 100%; border-collapse: collapse; }
+    .kv-table tr { border-bottom: 1px solid #F0F0F0; }
+    .kv-table tr:last-child { border-bottom: none; }
+    .kv-table td { padding: 7px 0; font-size: 9.5pt; vertical-align: top; }
+    .kv-key   { color: #888888; font-size: 8pt; text-transform: uppercase; letter-spacing: 0.06em; width: 38%; }
+    .kv-value { font-weight: 700; color: #111111; word-break: break-all; }
+
+    /* ── Legal pills ─────────────────────────────────── */
+    .legal-list { list-style: none; }
+    .legal-list li {
+      padding: 8px 12px;
+      background: #F7F7F7;
+      border-left: 3px solid #111111;
+      margin-bottom: 6px;
+      font-size: 9.5pt;
+    }
+    .legal-list .act  { font-size: 7.5pt; text-transform: uppercase; letter-spacing: 0.1em; color: #888888; }
+    .legal-list .desc { font-weight: 700; color: #111111; }
+
+    /* ── Victim statement ────────────────────────────── */
+    .statement-box {
+      background: #FFFBEE;
+      border: 1px solid #E8B000;
+      padding: 16px 18px;
+      font-size: 9.5pt;
+      line-height: 1.8;
+      color: #333333;
+    }
+
+    .statement-field {
+      display: inline-block;
+      border-bottom: 1px solid #999999;
+      min-width: 120px;
+      color: #111111;
+      font-weight: 700;
+    }
+
+    /* ── Footer ──────────────────────────────────────── */
+    .footer {
+      margin-top: 32px;
+      padding-top: 16px;
+      border-top: 2px solid #111111;
+      font-size: 8pt;
+      color: #888888;
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .footer .seal {
+      font-weight: 900;
+      color: #111111;
+      letter-spacing: 0.06em;
+    }
+
+    /* ── Print ───────────────────────────────────────── */
+    @media print {
+      .page { padding: 0; }
+    }
+  </style>
+</head>
+<body>
+<div class="page">
+
+  <!-- ══ HEADER ══════════════════════════════════════════════════════════ -->
+  <div class="header">
+    <div class="header-top">
+      <div class="brand">DEEP<span>GUARD</span> AI</div>
+      <div class="doc-type">
+        Evidence Report<br>
+        <span style="color:#111111;font-size:11pt;">CONFIDENTIAL LEGAL DOCUMENT</span>
+      </div>
+    </div>
+    <div class="header-meta">
+      <div>
+        <div class="label">Case ID</div>
+        <div class="value">{{ case_id }}</div>
+      </div>
+      <div>
+        <div class="label">Generated</div>
+        <div class="value">{{ generated_at }}</div>
+      </div>
+      <div>
+        <div class="label">Platform</div>
+        <div class="value">{{ platform | default("N/A") }}</div>
+      </div>
+      <div>
+        <div class="label">Document SHA-256</div>
+        <div class="value" style="font-size:8pt;word-break:break-all;">{{ pdf_hash | default("pending") }}</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══ DETECTION RESULT ════════════════════════════════════════════════ -->
+  <div class="section">
+    <div class="section-title">Detection Result</div>
+
+    <div class="verdict-banner">
+      <div>
+        <div class="verdict-label">VERDICT</div>
+        <div class="verdict-text {{ verdict | default('uncertain') }}">
+          {{ verdict | default("UNCERTAIN") | upper }}
+        </div>
+      </div>
+      <div style="text-align:right;">
+        <div class="verdict-label">CONFIDENCE</div>
+        <div class="confidence-num {{ verdict | default('uncertain') }}">{{ confidence | default(0) }}%</div>
+      </div>
+    </div>
+
+    <!-- Analysis bars -->
+    {% set v = verdict | default('uncertain') %}
+    <div class="bar-row">
+      <div class="bar-label">
+        <span>Layer 1 — Face Inconsistency</span>
+        <span>{{ face_score | default(0) }}%</span>
+      </div>
+      <div class="bar-track"><div class="bar-fill {{ v }}" style="width:{{ face_score | default(0) }}%;"></div></div>
+    </div>
+    <div class="bar-row">
+      <div class="bar-label">
+        <span>Layer 2 — GAN Fingerprint</span>
+        <span>{{ gan_score | default(0) }}%</span>
+      </div>
+      <div class="bar-track"><div class="bar-fill {{ v }}" style="width:{{ gan_score | default(0) }}%;"></div></div>
+    </div>
+    <div class="bar-row">
+      <div class="bar-label">
+        <span>Layer 3 — Temporal Analysis</span>
+        <span>{{ temporal_score | default(0) }}%</span>
+      </div>
+      <div class="bar-track"><div class="bar-fill {{ v }}" style="width:{{ temporal_score | default(0) }}%;"></div></div>
+    </div>
+    <div class="bar-row">
+      <div class="bar-label">
+        <span>Layer 4 — Metadata Forensics</span>
+        <span>{{ metadata_score | default(0) }}%</span>
+      </div>
+      <div class="bar-track"><div class="bar-fill {{ v }}" style="width:{{ metadata_score | default(0) }}%;"></div></div>
+    </div>
+
+    <!-- Layer score grid -->
+    <div class="layer-grid">
+      <div class="layer-item">
+        <div class="layer-label">Face Inconsistency</div>
+        <div class="layer-value">{{ face_score | default(0) }}%</div>
+      </div>
+      <div class="layer-item">
+        <div class="layer-label">GAN Fingerprint</div>
+        <div class="layer-value">{{ gan_score | default(0) }}%</div>
+      </div>
+      <div class="layer-item">
+        <div class="layer-label">Temporal Analysis</div>
+        <div class="layer-value">{{ temporal_score | default(0) }}%</div>
+      </div>
+      <div class="layer-item">
+        <div class="layer-label">Metadata Forensics</div>
+        <div class="layer-value">{{ metadata_score | default(0) }}%</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══ HEATMAP ═════════════════════════════════════════════════════════ -->
+  <div class="section">
+    <div class="section-title">Analysis Heatmap</div>
+    {% if heatmap_path %}
+      <img class="heatmap-img" src="{{ heatmap_path }}" alt="Detection Heatmap">
+    {% else %}
+      <div class="heatmap-box">[ Heatmap visualization not available for this media type ]</div>
+    {% endif %}
+  </div>
+
+  <!-- ══ FILE INTEGRITY ══════════════════════════════════════════════════ -->
+  <div class="section">
+    <div class="section-title">File Integrity &amp; Chain of Custody</div>
+    <table class="kv-table">
+      <tr>
+        <td class="kv-key">Original File SHA-256</td>
+        <td class="kv-value">{{ file_hash | default("N/A") }}</td>
+      </tr>
+      <tr>
+        <td class="kv-key">Content URL</td>
+        <td class="kv-value">{{ content_url | default("N/A") }}</td>
+      </tr>
+      <tr>
+        <td class="kv-key">Wayback Archive URL</td>
+        <td class="kv-value">{{ archived_url | default("N/A") }}</td>
+      </tr>
+      <tr>
+        <td class="kv-key">Archive Timestamp</td>
+        <td class="kv-value">{{ generated_at }}</td>
+      </tr>
+      <tr>
+        <td class="kv-key">Evidence PDF SHA-256</td>
+        <td class="kv-value">{{ pdf_hash | default("pending") }}</td>
+      </tr>
+    </table>
+  </div>
+
+  <!-- ══ APPLICABLE LAW ══════════════════════════════════════════════════ -->
+  <div class="section">
+    <div class="section-title">Applicable Law (India)</div>
+    <ul class="legal-list">
+      <li>
+        <div class="act">IT Act 2000</div>
+        <div class="desc">§66E — Punishment for violation of privacy (non-consensual capture/transmission of intimate images). Up to 3 years imprisonment.</div>
+      </li>
+      <li>
+        <div class="act">IT Act 2000</div>
+        <div class="desc">§67 / §67A — Publishing obscene / sexually explicit material in electronic form. Up to 5 years imprisonment.</div>
+      </li>
+      <li>
+        <div class="act">DPDP Act 2023</div>
+        <div class="desc">§4 — Prohibition on processing personal data without consent. Penalty up to ₹250 crore.</div>
+      </li>
+      <li>
+        <div class="act">IPC / BNS 2023</div>
+        <div class="desc">§354C IPC / BNS equivalent — Voyeurism. Up to 7 years imprisonment on second offence.</div>
+      </li>
+    </ul>
+  </div>
+
+  <!-- ══ VICTIM STATEMENT ════════════════════════════════════════════════ -->
+  <div class="section">
+    <div class="section-title">Victim Statement Template</div>
+    <div class="statement-box">
+      I, <span class="statement-field">{{ victim_name | default("_________________________") }}</span>,
+      hereby state that I did <strong>NOT</strong> consent to the creation, distribution, or
+      publication of the content identified under Case ID
+      <strong>{{ case_id }}</strong>.
+      <br><br>
+      The content at
+      <span class="statement-field">{{ content_url | default("_________________________") }}</span>
+      was shared on
+      <span class="statement-field">{{ platform | default("_________________________") }}</span>
+      without my knowledge or permission.
+      <br><br>
+      DeepGuard AI has determined, with <strong>{{ confidence | default(0) }}% confidence</strong>,
+      that the content is a <strong>{{ verdict | default("manipulated") | upper }}</strong>
+      depiction of my likeness, constituting a violation of my privacy and dignity.
+      <br><br>
+      I request immediate removal of this content and reserve all rights to pursue
+      legal remedies under the IT Act 2000, DPDP Act 2023, and applicable IPC/BNS provisions.
+      <br><br>
+      Victim email: <span class="statement-field">{{ victim_email | default("_________________________") }}</span><br>
+      Date: <span class="statement-field">{{ generated_at }}</span>
+    </div>
+  </div>
+
+  <!-- ══ FOOTER ══════════════════════════════════════════════════════════ -->
+  <div class="footer">
+    <div>
+      <div class="seal">DEEPGUARD AI — CERTIFIED DIGITAL EVIDENCE</div>
+      <div>Generated by DeepGuard AI v1.0 · deepguard.ai</div>
+      <div>Legally admissible under IT Act 2000 (§65B Electronic Evidence)</div>
+    </div>
+    <div style="text-align:right;">
+      <div>Case: {{ case_id }}</div>
+      <div>{{ generated_at }}</div>
+      <div>National Cybercrime Helpline: <strong>1930</strong></div>
+    </div>
+  </div>
+
+</div><!-- /page -->
+</body>
+</html>
