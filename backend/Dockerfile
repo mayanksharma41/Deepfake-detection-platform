@@ -13,7 +13,7 @@ RUN apt-get update \
     && install -d -o appuser -g appuser /data
 
 COPY requirements.txt ./
-RUN sed -E '/^(transformers|torch|torchvision|torchaudio|librosa|soundfile|moviepy)$/d' requirements.txt > /tmp/requirements-light.txt \
+RUN grep -E '^(fastapi|uvicorn|python-dotenv|pydantic|httpx|sqlalchemy|asyncpg|python-jose|passlib|argon2-cffi|python-multipart|reportlab|jinja2|qrcode|Pillow|opencv-python-headless|numpy)(\[|[[:space:]<=>-]|$)' requirements.txt > /tmp/requirements-light.txt \
     && pip install --no-cache-dir -r /tmp/requirements-light.txt
 
 COPY main.py ./
