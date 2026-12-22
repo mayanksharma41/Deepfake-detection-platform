@@ -111,16 +111,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const apiUrl = (import.meta.env as any).VITE_API_URL || "http://localhost:8000/api/v1";
       console.log("Calling verify endpoint at:", `${apiUrl}/auth/verify`);
+      const stored = localStorage.getItem("dg_token");
       const res = await fetch(`${apiUrl}/auth/verify`, {
+        headers: stored ? { Authorization: `Bearer ${stored}` } : {},
         credentials: "include",
       });
       console.log("Verify response status:", res.status);
       const data = await res.json();
-      console.log("Verify response data:", data);
       if (data.authenticated && data.user) {
         setUser(data.user as User);
-        setToken("cookie-based");
-        console.log("User authenticated:", data.user);
+        setToken(stored ?? "cookie-based");
       } else {
         setUser(null);
         setToken(null);

@@ -2,7 +2,7 @@
  * evidence.ts — Evidence collection API calls for DeepGuard AI.
  * Mirrors: POST /evidence/archive  POST /evidence/pdf  GET /evidence/{caseId}/pdf
  */
-import { apiRequest, resourceUrl } from "./client";
+import { apiRequest, getStoredToken, resourceUrl } from "./client";
 
 // ── Types ─────────────────────────────────────────────────────────────
 export interface ArchiveResponse {
@@ -62,9 +62,22 @@ export const generatePdf = (data: GeneratePdfRequest): Promise<PdfResponse> =>
     body: data,
   });
 
-/** Returns a direct link to download the evidence PDF. */
-export const getPdfDownloadUrl = (caseId: string): string =>
-  resourceUrl(`/evidence/${caseId}/pdf`);
+export async function downloadEvidencePdf(caseId: string): Promise<void> {
+  const token = getStoredToken();
+  const response = await fetch(resourceUrl(`/evidence/${encodeURIComponent(caseId)}/pdf`), {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.detail || "Evidence PDF could not be downloaded.");
+  }
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `deepguard_evidence_${caseId}.pdf`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 export const getEvidencePackage = (caseId: string): Promise<EvidencePackage> =>
   apiRequest(`/evidence/${caseId}`);

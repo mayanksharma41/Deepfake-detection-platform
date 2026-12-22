@@ -132,7 +132,7 @@ export function Detect() {
         currentCaseId = newCase.id;
       } catch (err) {
         // If no case is active and creation fails, fallback to 'guest' so the user can still test the upload
-        currentCaseId = "guest";
+        currentCaseId = undefined;
       }
     }
 
@@ -144,7 +144,7 @@ export function Detect() {
 
     try {
       // Upload
-      const uploadRes = await uploadFile(file, currentCaseId, (pct) => {
+      const uploadRes = await uploadFile(file, currentCaseId ?? "", (pct) => {
         setUploadPercent(pct);
         if (pct >= 100) setState("analyzing");
       });

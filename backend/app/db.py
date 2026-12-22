@@ -14,6 +14,7 @@ from sqlalchemy import (
     String,
     Boolean,
     Integer,
+    LargeBinary,
     ForeignKey,
     Text,
     DateTime,
@@ -114,6 +115,13 @@ class Case(Base):
     user = relationship("User", back_populates="cases")
     takedown_reports = relationship("TakedownReport", back_populates="case", cascade="all, delete-orphan")
     stopncii_submissions = relationship("StopNCIISubmission", back_populates="case", cascade="all, delete-orphan")
+
+
+class PrivateEvidenceReport(Base):
+    __tablename__ = "private_evidence_reports"
+
+    case_id = Column(String, ForeignKey("cases.id", ondelete="CASCADE"), primary_key=True)
+    pdf = Column(LargeBinary, nullable=False)
 
 
 class PlatformConfig(Base):

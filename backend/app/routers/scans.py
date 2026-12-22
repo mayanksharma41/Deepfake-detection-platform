@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from app.services.scan_engine import evaluate_image, evaluate_image_async, evaluate_audio, evaluate_video
+from app.config import get_settings
 from app.db import get_db, Case, User, AsyncSessionLocal
 from app.agents.semantic_memory import upsert_case
 from app.routers.auth import get_guest_or_user
@@ -131,6 +132,9 @@ async def process_scan_background(
             elif confidence > 40:
                 verdict = "uncertain"
 
+            if get_settings().lightweight_scanner:
+                verdict = "uncertain"
+
             # ── Persist ───────────────────────────────────────────────────────
             case.verdict      = verdict
             case.confidence   = int(confidence)
@@ -216,7 +220,10 @@ async def upload_file(
     auth_info: dict = Depends(get_guest_or_user),
 ):
     scan_id = f"scan-{uuid.uuid4()}"
-    content = await file.read()
+    limit = 20 * 1024 * 1024
+    content = await file.read(limit + 1)
+    if len(content) > limit:
+        raise HTTPException(status_code=413, detail="Uploads are limited to 20 MB.")
     file_hash = compute_file_hash(content)
 
     logger.info(
@@ -225,7 +232,8 @@ async def upload_file(
     )
 
     # ── Extract user_id from auth info ──────────────────────────────────────
-    user_id = auth_info.get("user_id") if not auth_info.get("is_guest") else ""
+    user_id = auth_info.get("user_id")
+    guest_id = auth_info.get("guest_id")
 
     # ── Resolve / create case ─────────────────────────────────────────────────
     case = None
@@ -233,12 +241,12 @@ async def upload_file(
         stmt = select(Case).filter(Case.id == case_id)
         result = await db.execute(stmt)
         case = result.scalars().first()
-        if not case:
-            logger.warning("Supplied case_id %s not found — creating new case", case_id)
+        if case is None or not owns_scan_case(case, auth_info):
+            raise HTTPException(status_code=404, detail="Case not found")
 
     if not case:
         new_id = case_id if case_id else str(uuid.uuid4())
-        case = Case(id=new_id, platform="unknown", status="open", user_id=user_id)
+        case = Case(id=new_id, platform="unknown", status="open", user_id=user_id, guest_id=guest_id)
         db.add(case)
         await db.commit()
         await db.refresh(case)
@@ -298,6 +306,8 @@ async def upload_file(
 @router.post("/scans/sync-to-memory")
 async def sync_to_memory(db: AsyncSession = Depends(get_db)):
     """Sync all PostgreSQL cases to semantic memory SQLite database."""
+    if get_settings().lightweight_scanner:
+        raise HTTPException(status_code=404)
     stmt = select(Case)
     result = await db.execute(stmt)
     cases = result.scalars().all()
@@ -327,15 +337,25 @@ async def sync_to_memory(db: AsyncSession = Depends(get_db)):
 
 # ── Poll endpoint ──────────────────────────────────────────────────────────────
 
+def owns_scan_case(case: Case, auth: dict) -> bool:
+    if auth.get("is_guest"):
+        return bool(auth.get("guest_id") and auth["guest_id"] == case.guest_id)
+    return bool(auth.get("user_id") and auth["user_id"] == case.user_id)
+
+
 @router.get("/scans/{id}")
-async def get_scan_result(id: str, db: AsyncSession = Depends(get_db)):
+async def get_scan_result(
+    id: str,
+    db: AsyncSession = Depends(get_db),
+    auth: dict = Depends(get_guest_or_user),
+):
     """Lookup by scan_id OR case_id."""
     from sqlalchemy import or_
     stmt = select(Case).filter(or_(Case.id == id, Case.scan_id == id))
     result = await db.execute(stmt)
     case = result.scalars().first()
 
-    if not case:
+    if case is None or not owns_scan_case(case, auth):
         raise HTTPException(status_code=404, detail="Scan or Case not found")
 
     scores: dict = {}

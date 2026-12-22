@@ -11,14 +11,22 @@ All heavy work is delegated to app.agents.evidence_agent.
 from __future__ import annotations
 
 import logging
-import os
+import re
+from tempfile import TemporaryDirectory
+from xml.sax.saxutils import escape
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import Response
 from pydantic import BaseModel, HttpUrl, field_validator
 
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db import PrivateEvidenceReport, get_db
+from app.routers.auth import get_guest_or_user
+from app.routers.cases import get_case
 from app.agents.evidence_agent import (
     archive_url,
     generate_dmca_notice,
@@ -99,18 +107,33 @@ async def archive_content_url(body: ArchiveRequest) -> ArchiveResponse:
 # POST /evidence/pdf
 # ──────────────────────────────────────────────────────────────────────────────
 @router.post("/pdf", response_model=EvidencePDFResponse, summary="Generate evidence PDF")
-async def generate_pdf_endpoint(body: EvidencePDFRequest) -> EvidencePDFResponse:
-    """
-    Render the Jinja2 evidence report template and convert to PDF (WeasyPrint).
-
-    Saves to:  pdfs/<case_id>/evidence.pdf
-    Returns:   pdf_url (relative), pdf_hash (SHA-256 of PDF).
-    """
-    case_data = body.model_dump()
+async def generate_pdf_endpoint(
+    body: EvidencePDFRequest,
+    auth: dict = Depends(get_guest_or_user),
+    db: AsyncSession = Depends(get_db),
+) -> EvidencePDFResponse:
+    """Generate a private PDF and store it in PostgreSQL."""
+    await require_report_owner(body.case_id, auth, db)
+    case_data = body.model_dump(exclude={"heatmap_path"})
+    for key in ("content_url", "platform", "victim_name", "victim_email"):
+        if case_data[key] is not None:
+            case_data[key] = escape(case_data[key])
+    verdict = (body.verdict or "").lower()
+    case_data["verdict"] = verdict if verdict in {"deepfake", "authentic", "uncertain", "suspicious"} else "uncertain"
     try:
-        result = generate_evidence_pdf(case_data)
-    except RuntimeError as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
+        with TemporaryDirectory() as staging:
+            result = generate_evidence_pdf(case_data, output_root=Path(staging))
+            pdf = Path(result["pdf_path"]).read_bytes()
+    except (OSError, RuntimeError) as exc:
+        logger.exception("Private report generation failed")
+        raise HTTPException(status_code=500, detail="Evidence PDF could not be generated.") from exc
+
+    statement = insert(PrivateEvidenceReport).values(case_id=body.case_id, pdf=pdf)
+    await db.execute(statement.on_conflict_do_update(
+        index_elements=[PrivateEvidenceReport.case_id],
+        set_={"pdf": statement.excluded.pdf},
+    ))
+    await db.commit()
 
     from datetime import datetime, timezone
     now_iso = datetime.now(timezone.utc).isoformat()
@@ -128,32 +151,29 @@ async def generate_pdf_endpoint(body: EvidencePDFRequest) -> EvidencePDFResponse
 # GET /evidence/{case_id}/pdf
 # ──────────────────────────────────────────────────────────────────────────────
 
-# Compute backend root (two levels up from this file: routers → app → backend)
-_BACKEND_ROOT = Path(__file__).resolve().parents[2]
-_PDFS_DIR = _BACKEND_ROOT / "pdfs"
+async def require_report_owner(case_id: str, auth: dict, db: AsyncSession) -> None:
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", case_id):
+        raise HTTPException(status_code=404, detail="Case not found")
+    await get_case(case_id, auth, db)
 
 
 @router.get("/{case_id}/pdf", summary="Download evidence PDF")
-async def download_pdf(case_id: str) -> FileResponse:
-    """
-    Download the generated evidence PDF for *case_id*.
-
-    Returns HTTP 404 if the PDF has not yet been generated.
-    """
-    import re
-    safe_id = re.sub(r"[^a-zA-Z0-9_\-]", "_", case_id)
-    pdf_path = _PDFS_DIR / safe_id / "evidence.pdf"
-
-    if not pdf_path.exists():
-        raise HTTPException(
-            status_code=404,
-            detail=f"Evidence PDF not found for case '{case_id}'. Generate it first via POST /evidence/pdf.",
-        )
-
-    return FileResponse(
-        path=str(pdf_path),
+async def download_pdf(
+    case_id: str,
+    auth: dict = Depends(get_guest_or_user),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    await require_report_owner(case_id, auth, db)
+    report = await db.get(PrivateEvidenceReport, case_id)
+    if report is None:
+        raise HTTPException(status_code=404, detail="Generate a private report from the Evidence page first.")
+    return Response(
+        content=report.pdf,
         media_type="application/pdf",
-        filename=f"deepguard_evidence_{case_id}.pdf",
+        headers={
+            "Cache-Control": "private, no-store",
+            "Content-Disposition": f'attachment; filename="deepguard_evidence_{case_id}.pdf"',
+        },
     )
 
 

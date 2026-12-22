@@ -4,6 +4,8 @@ import { Shield, Phone, AlertTriangle, Menu, X, User, BarChart2, ChevronRight, H
 import { ChatbotWidget } from "./ui/ChatbotWidget";
 import { useAuth } from "../context/AuthContext";
 
+const LITE = import.meta.env.VITE_LIGHTWEIGHT_SCANNER === "true";
+
 const NAV_LINKS = [
   { to: "/", label: "HOME", icon: <Home size={16} />, exact: true },
   { to: "/detect", label: "DETECT", icon: <Search size={16} /> },
@@ -11,7 +13,7 @@ const NAV_LINKS = [
   { to: "/takedown", label: "TAKEDOWN", icon: <Globe size={16} /> },
   { to: "/legal", label: "LEGAL", icon: <Gavel size={16} /> },
   { to: "/agent", label: "AI AGENT", icon: <Bot size={16} /> },
-];
+].filter(({ to }) => !LITE || !["/agent", "/takedown", "/legal"].includes(to));
 
 const HELPLINE_ITEMS = [
   "🆘 EMERGENCY HELPLINE: 1930",
@@ -214,6 +216,7 @@ export function Layout() {
 
       {/* ── PAGE CONTENT ── */}
       <main style={{ flex: 1 }}>
+        {LITE && <p role="note" style={{ padding: "12px 24px", background: "#FFF4CC", color: "#262626", margin: 0 }}>Free demo: scan results are inconclusive. Use sample media only. Reports are private, but hosted storage expires after 30 days.</p>}
         <Outlet />
       </main>
 
@@ -314,7 +317,7 @@ export function Layout() {
           </div>
         </div>
       </footer>
-      <ChatbotWidget />
+      {!LITE && <ChatbotWidget />}
     </div>
   );
 }

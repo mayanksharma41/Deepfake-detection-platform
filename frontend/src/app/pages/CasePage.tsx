@@ -170,11 +170,11 @@ export function CasePage() {
         {/* ACTIONS */}
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "2px", background: "#E5E7EB", borderRadius: "8px", overflow: "hidden" }}>
           {pdfUrl && (
-            <a href={pdfUrl.startsWith("http") ? pdfUrl : `http://localhost:8000${pdfUrl}`} target="_blank" rel="noreferrer" style={{ background: "#FFFFFF", border: "none", padding: "32px", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: "16px", fontFamily: "'Space Mono', monospace", fontSize: "16px", fontWeight: 700, color: "#A855F7", textDecoration: "none", transition: "background 0.2s" }}
+            <button type="button" onClick={() => navigate("/evidence")} style={{ background: "#FFFFFF", border: "none", padding: "32px", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: "16px", fontFamily: "'Space Mono', monospace", fontSize: "16px", fontWeight: 700, color: "#A855F7", textDecoration: "none", transition: "background 0.2s" }}
               onMouseEnter={(e) => { (e.currentTarget as HTMLAnchorElement).style.background = "#F9FAFB"; }}
               onMouseLeave={(e) => { (e.currentTarget as HTMLAnchorElement).style.background = "#FFFFFF"; }}>
-              <Download size={20} /> DOWNLOAD EVIDENCE PDF
-            </a>
+              <Download size={20} /> OPEN EVIDENCE
+            </button>
           )}
           <button onClick={() => navigate("/legal")} style={{ background: "#FFFFFF", border: "none", padding: "32px", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: "16px", fontFamily: "'Space Mono', monospace", fontSize: "16px", fontWeight: 700, color: "#6B7280", transition: "background 0.2s" }}
             onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.background = "#F9FAFB"; e.currentTarget.style.color = "#1F2937"; }}

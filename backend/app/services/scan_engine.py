@@ -12,6 +12,8 @@ import asyncio
 from typing import Dict
 import numpy as np
 
+from app.config import get_settings
+
 logger = logging.getLogger("deepguard.scan_engine")
 
 # ── Module-level feature flags ──────────────────────────────────────────────
@@ -97,9 +99,10 @@ def load_models() -> None:
     if _models_loaded:
         return
     logger.info("Initialising ML models…")
-    _detect_device()  # Detect GPU/CPU first
-    _try_load_mediapipe()
-    _try_load_hf_models()
+    if not get_settings().lightweight_scanner:
+        _detect_device()
+        _try_load_mediapipe()
+        _try_load_hf_models()
 
     # Load OpenCV Haar cascade once
     try:
@@ -176,8 +179,8 @@ def _image_entropy_score(img_bgr: np.ndarray) -> int:
 
         gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY).astype(np.float32)
         h, w = gray.shape
-        opt_h = cv2.getOptimalDFTSize(h)
-        opt_w = cv2.getOptimalDFTSize(w)
+        opt_h = 2 * cv2.getOptimalDFTSize((h + 1) // 2)
+        opt_w = 2 * cv2.getOptimalDFTSize((w + 1) // 2)
         padded = np.zeros((opt_h, opt_w), dtype=np.float32)
         padded[:h, :w] = gray
         dct = cv2.dct(padded)
@@ -286,7 +289,7 @@ def evaluate_image(image_bytes: bytes) -> Dict[str, float]:
         "face_inconsistency_score": (
             face_inconsistency if face_inconsistency > 0 else gan_score
         ),
-        "temporal_score": int(np.random.rand() * 10),
+        "temporal_score": 0 if get_settings().lightweight_scanner else int(np.random.rand() * 10),
         "metadata_score": min(100, gan_score + 10),
     }
     logger.info(
@@ -318,7 +321,24 @@ def evaluate_audio(audio_path: str) -> Dict[str, float]:
         except Exception as e:
             logger.warning("HF audio pipeline error: %s", e)
 
-    if score == 0:
+    if get_settings().lightweight_scanner:
+        import subprocess
+
+        try:
+            sample = subprocess.run(
+                ["ffmpeg", "-nostdin", "-v", "error", "-i", audio_path, "-t", "5",
+                 "-f", "s16le", "-ac", "1", "-ar", "16000", "pipe:1"],
+                capture_output=True, check=True, timeout=20,
+            )
+            pcm = np.frombuffer(sample.stdout, dtype="<i2").astype(np.float32)
+            if pcm.size >= 512 and np.any(pcm):
+                frames = pcm[:pcm.size // 512 * 512].reshape(-1, 512)
+                power = np.abs(np.fft.rfft(frames * np.hanning(512))) ** 2 + 1e-10
+                flatness = np.exp(np.log(power).mean(axis=1)) / power.mean(axis=1)
+                score = min(100, int(np.mean(flatness) * 300))
+        except (OSError, subprocess.SubprocessError):
+            logger.warning("Audio could not be decoded in lightweight mode")
+    elif score == 0:
         try:
             import librosa
 
@@ -419,7 +439,7 @@ def evaluate_video(video_path: str) -> Dict[str, float]:
         except Exception as e:
             logger.warning("Video audio extraction failed: %s", e)
 
-        temporal = min(100, int(base_gan + (random.random() * 15)))
+        temporal = 0 if get_settings().lightweight_scanner else min(100, int(base_gan + (random.random() * 15)))
         final_gan = int((base_gan + audio_score) / 2) if audio_score > 0 else base_gan
 
         return {

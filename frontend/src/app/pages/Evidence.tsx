@@ -5,7 +5,7 @@ import {
   CheckCircle, AlertTriangle, Send, Copy, Lock, Loader,
 } from "lucide-react";
 import { useCase, type ScanResult } from "../context/CaseContext";
-import { archiveUrl, generatePdf, getPdfDownloadUrl, generateDmca, type DMCARequest } from "../../api/evidence";
+import { archiveUrl, generatePdf, downloadEvidencePdf, generateDmca, type DMCARequest } from "../../api/evidence";
 import { triggerEmail } from "../../api/notify";
 
 const USE_MOCK = import.meta.env.VITE_USE_MOCK_DATA === "true";
@@ -48,7 +48,7 @@ export function Evidence() {
   const [archivedUrl, setArchivedUrl] = useState<string | null>(null);
   const [pdfGenerating, setPdfGenerating] = useState(false);
   const [pdfDone, setPdfDone] = useState(false);
-  const [pdfDownloadUrl, setPdfDownloadUrl] = useState<string | null>(null);
+  const [pdfCaseId, setPdfCaseId] = useState<string | null>(null);
   const [dmcaText, setDmcaText] = useState(DMCA_TEMPLATE);
   const [copied, setCopied] = useState(false);
   const [apiError, setApiError] = useState<string | null>(null);
@@ -141,8 +141,8 @@ export function Evidence() {
         heatmap_path: scanResult?.heatmapUrl || "",
       };
       
-      const res = await generatePdf(pdfRequest);
-      setPdfDownloadUrl(res.pdf_url ?? getPdfDownloadUrl(activeCase.id));
+      await generatePdf(pdfRequest);
+      setPdfCaseId(activeCase.id);
       setPdfDone(true);
       markDone("pdf");
       markDone("seal");
@@ -204,7 +204,7 @@ export function Evidence() {
       
       // Get PDF hash from the already-generated PDF response if available
       let pdfHash = "N/A";
-      if (pdfDone && pdfDownloadUrl) {
+      if (pdfDone && pdfCaseId) {
         // PDF was already generated, hash would be in the response
         // For now, use placeholder - in production you'd store this in the case
         pdfHash = "pending";
@@ -378,16 +378,18 @@ export function Evidence() {
             ))}
           </div>
           {pdfDone ? (
-            <a
-              href={pdfDownloadUrl ?? (activeCase ? getPdfDownloadUrl(activeCase.id) : "#")}
-              target="_blank"
-              rel="noreferrer"
+            <button
+              type="button"
+              disabled={!pdfCaseId || pdfCaseId !== activeCase?.id}
+              onClick={() => {
+                if (pdfCaseId) void downloadEvidencePdf(pdfCaseId).catch((error: Error) => setApiError(error.message));
+              }}
               style={{ display: "inline-flex", alignItems: "center", gap: "12px", background: "#00C896", border: "none", padding: "20px 36px", fontFamily: "'Space Mono', monospace", fontSize: "17px", fontWeight: 700, color: "#000", textDecoration: "none", cursor: "pointer", transition: "all 0.2s" }}
-              onMouseEnter={(e) => { (e.currentTarget as HTMLAnchorElement).style.transform = "translateY(-2px)"; }}
-              onMouseLeave={(e) => { (e.currentTarget as HTMLAnchorElement).style.transform = "translateY(0)"; }}
+              onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.transform = "translateY(-2px)"; }}
+              onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.transform = "translateY(0)"; }}
             >
               <Download size={18} /> DOWNLOAD EVIDENCE PDF
-            </a>
+            </button>
           ) : (
             <button onClick={runPdf} disabled={pdfGenerating} style={{ background: pdfGenerating ? "#fff" : "#FF3B00", border: "none", padding: "20px 36px", fontFamily: "'Space Mono', monospace", fontSize: "17px", fontWeight: 700, color: pdfGenerating ? "#555" : "#fff", cursor: pdfGenerating ? "not-allowed" : "pointer", display: "flex", alignItems: "center", gap: "12px", transition: "all 0.2s" }}>
               {pdfGenerating ? <Loader size={16} style={{ animation: "dg-spin 1s linear infinite" } as React.CSSProperties} /> : <FileText size={18} />}

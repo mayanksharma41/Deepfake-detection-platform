@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     # ── App ──────────────────────────────────────────
     app_name: str = "DeepGuard AI API"
     app_env: str = "development"
+    lightweight_scanner: bool = False
     app_version: str = "0.1.0"
 
     # ── Server ───────────────────────────────────────

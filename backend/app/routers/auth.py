@@ -13,7 +13,7 @@ import uuid
 import logging
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, status, Response, Cookie
+from fastapi import APIRouter, Depends, HTTPException, status, Response, Cookie, Header
 from jose import jwt, JWTError
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -254,8 +254,14 @@ async def logout(response: Response):
     return {"message": "Logged out successfully"}
 
 @router.get("/verify")
-async def verify_auth(jwt_token: str | None = Cookie(None), db: AsyncSession = Depends(get_db)):
-    """Verify if user is authenticated via JWT cookie"""
+async def verify_auth(
+    jwt_token: str | None = Cookie(None),
+    authorization: str | None = Header(None),
+    db: AsyncSession = Depends(get_db),
+):
+    """Verify a browser's bearer token or session cookie."""
+    if authorization and authorization.lower().startswith("bearer "):
+        jwt_token = authorization[7:].strip()
     if not jwt_token:
         return {"authenticated": False}
     

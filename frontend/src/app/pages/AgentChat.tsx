@@ -4,7 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import {
   Bot, Zap, Shield, CheckCircle, XCircle,
   RotateCw, ChevronDown, Database, Eye, Send,
-  Upload, FileText, ExternalLink, Copy, Check, Download,
+  Upload, FileText, ExternalLink, Copy, Check,
 } from 'lucide-react';
 
 const INTERRUPT_MARKER = '[INTERRUPT: ESCALATION_REQUIRED]';
@@ -710,29 +710,6 @@ export function AgentChat() {
 
                     {/* Action Buttons */}
                     <div style={{ display: 'grid', gap: '8px', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))' }}>
-                      <a
-                        href={analysisResult.pdf_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        style={{
-                          padding: '10px 16px',
-                          background: '#00C896',
-                          border: '1px solid #059669',
-                          borderRadius: '6px',
-                          color: 'white',
-                          fontWeight: 700,
-                          fontSize: '12px',
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          gap: '6px',
-                          fontFamily: 'Space Mono, monospace',
-                          textDecoration: 'none',
-                        }}
-                      >
-                        <Download size={14} /> Download PDF
-                      </a>
                       <a
                         href={analysisResult.report_link}
                         target="_blank"

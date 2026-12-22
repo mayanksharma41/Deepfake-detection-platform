@@ -7,16 +7,13 @@ Dev 3 owns:  privacy_guardian middleware, chat router, notify router  ← THIS F
 """
 
 import logging
-from pathlib import Path
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
 
 from app.config import get_settings
 from app.middleware.privacy_guardian import PrivacyGuardianMiddleware
-from app.routers import chat, notify
 from app.db import engine, Base
 
 logging.basicConfig(
@@ -52,6 +49,10 @@ async def lifespan(app: FastAPI):
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    if settings.app_env == "production" and (
+        len(settings.secret_key) < 32 or settings.secret_key == "change_me_to_a_strong_random_secret"
+    ):
+        raise RuntimeError("Set a random production SECRET_KEY before starting the API.")
 
     app = FastAPI(
         title=settings.app_name,
@@ -79,34 +80,16 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
-    # ── Dev 3 Routers ─────────────────────────────────────────────────
-    app.include_router(chat.router, prefix="/api/v1")
-    app.include_router(notify.router, prefix="/api/v1")
+    from app.routers import auth, cases, evidence, scans
 
-    # ── Dev 1/2 Routers ──
-    from app.routers import (
-        scans,
-        auth as auth_router,
-        cases,
-        evidence,
-        workflow as workflow_router,
-        agent,
-        takedown,
-    )
+    for router in (auth.router, cases.router, scans.router, evidence.router):
+        app.include_router(router, prefix="/api/v1")
+    if not settings.lightweight_scanner:
+        from app.routers import agent, chat, notify, takedown, workflow
 
-    app.include_router(auth_router.router, prefix="/api/v1")
-    app.include_router(cases.router, prefix="/api/v1")
-    app.include_router(scans.router, prefix="/api/v1")
-    app.include_router(evidence.router, prefix="/api/v1")
-    app.include_router(workflow_router.router, prefix="/api/v1")
-    app.include_router(agent.router, prefix="/api/v1")
-    app.include_router(takedown.router)
-    # app.include_router(legal.router, prefix="/api/v1")     # Dev 1
-    # app.include_router(admin.router, prefix="/api/v1")     # Dev 1
-    # ── Serve generated PDFs at /pdfs/<case_id>/evidence.pdf ────────────────
-    _pdfs_dir = Path(__file__).resolve().parent / "pdfs"
-    _pdfs_dir.mkdir(parents=True, exist_ok=True)
-    app.mount("/pdfs", StaticFiles(directory=str(_pdfs_dir)), name="pdfs")
+        for router in (chat.router, notify.router, workflow.router, agent.router):
+            app.include_router(router, prefix="/api/v1")
+        app.include_router(takedown.router)
 
     # ── Health endpoints ──────────────────────────────────────────────
     @app.get("/health", tags=["Health"])
