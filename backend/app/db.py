@@ -29,20 +29,20 @@ from app.config import get_settings
 
 # ── Database connection ────────────────────────────────────────────────────
 settings = get_settings()
-# Replace postgresql:// with postgresql+asyncpg:// for async driver.
-# asyncpg does NOT accept ?sslmode=require in the query string — strip it
-# and pass ssl via connect_args instead. Neon always requires SSL.
-_raw_url = settings.database_url.replace("postgresql://", "postgresql+asyncpg://")
-database_url = _raw_url.split("?")[0]
+def database_engine(url: str, *, echo: bool = False):
+    dsn = url.replace("postgresql://", "postgresql+asyncpg://", 1).split("?", 1)[0]
+    tls = "verify-full" if "neon.tech" in dsn else "require" if "sslmode=require" in url else None
+    return create_async_engine(
+        dsn,
+        echo=echo,
+        hide_parameters=True,
+        connect_args={"ssl": tls} if tls else {},
+    )
 
-# Determine if SSL is required from the original URL
-_ssl_required = "sslmode=require" in settings.database_url or "neon.tech" in settings.database_url
-_connect_args = {"ssl": "require"} if _ssl_required else {}
 
-engine = create_async_engine(
-    database_url,
+engine = database_engine(
+    settings.database_migration_target or settings.database_url,
     echo=settings.app_env == "development",
-    connect_args=_connect_args,
 )
 AsyncSessionLocal = async_sessionmaker(
     engine, class_=AsyncSession, expire_on_commit=False

@@ -9,7 +9,8 @@ Dev 3 owns:  privacy_guardian middleware, chat router, notify router  ← THIS F
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
@@ -25,6 +26,11 @@ logger = logging.getLogger("deepguard.main")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if get_settings().database_migration_target:
+        from app.migrate_hosted_database import migrate_hosted_database
+
+        await migrate_hosted_database(get_settings().database_url, engine)
+
     # Create database tables on startup
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
@@ -65,6 +71,16 @@ def create_app() -> FastAPI:
         redoc_url="/redoc",
         lifespan=lifespan,
     )
+
+    if settings.pause_database_writes:
+        @app.middleware("http")
+        async def pause_mutations(request: Request, call_next):
+            if request.method not in {"GET", "HEAD", "OPTIONS"}:
+                return JSONResponse(
+                    status_code=503,
+                    content={"detail": "The database is being moved. Please try again shortly."},
+                )
+            return await call_next(request)
 
     # ── Privacy Guardian (Dev 3) ──────────────────────────────────────
     app.add_middleware(PrivacyGuardianMiddleware)

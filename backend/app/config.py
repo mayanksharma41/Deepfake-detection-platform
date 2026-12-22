@@ -38,6 +38,8 @@ class Settings(BaseSettings):
 
     # ── Database ──────────────────────────────────────
     database_url: str = ""
+    database_migration_target: str = ""
+    pause_database_writes: bool = False
 
     # ── External APIs ─────────────────────────────────
     gemini_api_key: str = ""

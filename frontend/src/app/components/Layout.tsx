@@ -216,7 +216,7 @@ export function Layout() {
 
       {/* ── PAGE CONTENT ── */}
       <main style={{ flex: 1 }}>
-        {LITE && <p role="note" style={{ padding: "12px 24px", background: "#FFF4CC", color: "#262626", margin: 0 }}>Free demo: scan results are inconclusive. Use sample media only. Reports are private, but hosted storage expires after 30 days.</p>}
+        {LITE && <p role="note" style={{ padding: "12px 24px", background: "#FFF4CC", color: "#262626", margin: 0 }}>Free demo: scan results are inconclusive. Use sample media only. Evidence reports are private. Download a copy of anything you need to keep.</p>}
         <Outlet />
       </main>
 
