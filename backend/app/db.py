@@ -6,6 +6,7 @@ Uses SQLAlchemy async with Neon PostgreSQL connection.
 
 from __future__ import annotations
 
+import ssl
 import uuid
 from datetime import datetime, timezone
 
@@ -31,7 +32,7 @@ from app.config import get_settings
 settings = get_settings()
 def database_engine(url: str, *, echo: bool = False):
     dsn = url.replace("postgresql://", "postgresql+asyncpg://", 1).split("?", 1)[0]
-    tls = "verify-full" if "neon.tech" in dsn else "require" if "sslmode=require" in url else None
+    tls = ssl.create_default_context() if "neon.tech" in dsn else "require" if "sslmode=require" in url else None
     return create_async_engine(
         dsn,
         echo=echo,
