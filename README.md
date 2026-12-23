@@ -162,12 +162,6 @@ The frontend and backend are separate applications and should be started in sepa
 
 Before deploying, configure the frontend API URL, backend CORS settings, authentication settings, model availability, file-size limits, and secure storage for the target environment.
 
-## Attribution
-
-This project is based on and modifies the existing [DeepGuard AI repository](https://github.com/harnishndangi/DeepGuard_Ai). The original project and its authors retain their applicable rights. Preserve required copyright notices and attribution, and review the upstream repository's license and all third-party model/library licenses before redistributing or deploying a modified version.
-
-Document your own changes separately from the existing project foundation. Do not imply that the original application, pretrained models, or their training data were independently created for this project.
-
 ---
 
 **Deepfake Detection Platform** — AI-assisted media analysis and digital safety workflows.
